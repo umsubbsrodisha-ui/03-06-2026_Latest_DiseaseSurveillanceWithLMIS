@@ -1,0 +1,183 @@
+﻿@page "/gis-surveillance"
+@attribute [Authorize(Roles = "Admin,Analyst,NodalOfficer,AddlnCommissioner,MD,Commissioner,JdAdmin,MO")]
+
+@using Microsoft.AspNetCore.Authorization
+@using MediatR
+@using Surveillance.Application.DTOs
+@using Surveillance.Application.Features.GIS.Queries
+@using Surveillance.Application.Features.MasterData.Queries
+@using Surveillance.Application.Interfaces.Services
+@using Surveillance.Domain.Entities
+
+@inject IMediator Mediator
+@inject IJSRuntime JSRuntime
+
+@inject IGeocodingService GeocodingService
+
+<PageTitle>GIS Surveillance</PageTitle>
+
+<div class="container-fluid facility-page">
+
+    <div class="case-header shadow-sm">
+        <div>
+            <div class="case-title-section">
+                <h2 class="case-title">
+                    <i class="bi bi-geo-alt-fill me-2"></i>
+                    GIS Surveillance Map
+                </h2>
+
+                <span class="status-badge status-danger">
+                    Disease Hotspot Monitoring
+                </span>
+            </div>
+
+            <div class="case-subtitle">
+                Patient location and disease cluster visualization
+            </div>
+        </div>
+    </div>
+
+    <div class="case-card shadow-sm">
+
+        <div class="details-grid">
+
+            <div class="detail-item">
+                <div class="detail-label">From Date</div>
+                <InputDate @bind-Value="fromDate"
+                           class="form-control" />
+            </div>
+
+            <div class="detail-item">
+                <div class="detail-label">To Date</div>
+                <InputDate @bind-Value="toDate"
+                           class="form-control" />
+            </div>
+
+            <div class="detail-item">
+                <div class="detail-label">Disease</div>
+                <InputSelect @bind-Value="selectedDiseaseId"
+                             class="form-control">
+                    <option value="0">All Diseases</option>
+
+                    @foreach (var disease in diseases)
+                    {
+                        <option value="@disease.Id">@disease.Name</option>
+                    }
+                </InputSelect>
+            </div>
+
+            <div class="detail-item d-flex align-items-end">
+                
+                   
+                    <button type="button"
+                            class="btn-edit"
+                            @onclick="ReloadMap">
+                        
+                        <i class="bi bi-search me-2"></i>
+                    Load Map Data
+                </button>
+            </div>
+
+        </div>
+
+        <div class="mt-4">
+            <div class="alert alert-info fw-semibold">
+                Total mapped cases: @caseLocations.Count
+            </div>
+        </div>
+
+      @*   <div class="gis-map-placeholder">
+            Map will load here in next step.
+        </div> *@
+
+        <div id="gisMap" class="gis-map"></div>
+
+    </div>
+
+</div>
+
+@code {
+
+    private async Task TestGeocoding()
+    {
+        var result = await GeocodingService.GeocodeAsync(
+            "Patia, Bhubaneswar, Odisha, India");
+
+        if (result.Success)
+        {
+            Console.WriteLine(
+                $"Lat: {result.Latitude}, Lng: {result.Longitude}");
+        }
+        else
+        {
+            Console.WriteLine(result.ErrorMessage);
+        }
+    }
+    private DateTime fromDate = DateTime.Today.AddDays(-30);
+    private DateTime toDate = DateTime.Today;
+
+    private int selectedDiseaseId = 0;
+
+    private List<Disease> diseases = new();
+    private List<CaseLocationDto> caseLocations = new();
+
+    private bool mapRendered = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+       // await TestGeocoding();
+        diseases = await Mediator.Send(new GetAllDiseasesQuery());
+
+        await LoadMapData(false);
+    }
+
+    private async Task ReloadMap()
+    {
+        await LoadMapData(true);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !mapRendered)
+        {
+            mapRendered = true;
+
+            await RenderMapAsync();
+        }
+    }
+
+    private async Task LoadMapData(bool renderMap = true)
+    {
+        var fromUtc = DateTime.SpecifyKind(
+    fromDate.Date,
+    DateTimeKind.Utc);
+
+        var toUtc = DateTime.SpecifyKind(
+            toDate.Date.AddDays(1).AddTicks(-1),
+            DateTimeKind.Utc);
+
+        caseLocations = await Mediator.Send(new GetCaseLocationsQuery
+        {
+            FromDate = fromUtc,
+            ToDate = toUtc,
+            DiseaseId = selectedDiseaseId > 0 ? selectedDiseaseId : null
+        });
+        if (renderMap)
+        {
+            await RenderMapAsync();
+        }
+
+       
+       
+    }
+
+
+    private async Task RenderMapAsync()
+    {
+        await JSRuntime.InvokeVoidAsync("gisMap.initialize");
+
+        await JSRuntime.InvokeVoidAsync(
+            "gisMap.addMarkers",
+            caseLocations);
+    }
+}
